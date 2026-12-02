@@ -17,6 +17,10 @@ builder.Services
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddHttpClient();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+});
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Falta la cadena de conexión 'DefaultConnection'.");
@@ -101,6 +105,8 @@ using (var scope = app.Services.CreateScope())
             ALTER TABLE ""Reports"" ADD COLUMN IF NOT EXISTS ""DamageType"" text;
             ALTER TABLE ""Reports"" ADD COLUMN IF NOT EXISTS ""References"" text;
             ALTER TABLE ""Reports"" ADD COLUMN IF NOT EXISTS ""AssignedCrew"" text;
+            ALTER TABLE ""Reports"" ADD COLUMN IF NOT EXISTS ""PhotoData"" bytea;
+            ALTER TABLE ""Reports"" ADD COLUMN IF NOT EXISTS ""PhotoContentType"" text;
         ");
     }
     catch
@@ -114,12 +120,31 @@ app.UseSwagger();
 app.UseSwaggerUI();
 
 app.UseCors("web");
+app.UseResponseCompression();
 
 var contentTypes = new FileExtensionContentTypeProvider();
 contentTypes.Mappings[".heic"] = "image/heic";
 contentTypes.Mappings[".heif"] = "image/heif";
 
 app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = contentTypes });
+
+app.MapGet("/uploads/reports/{fileName}", async (string fileName, AppDbContext db) =>
+{
+    var relativeUrl = $"/uploads/reports/{fileName}";
+    var report = await db.Reports
+        .AsNoTracking()
+        .Where(r => r.PhotoUrl == relativeUrl && r.PhotoData != null)
+        .Select(r => new { r.PhotoData, r.PhotoContentType })
+        .FirstOrDefaultAsync();
+
+    if (report?.PhotoData is null)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.File(report.PhotoData, report.PhotoContentType ?? "image/jpeg");
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 

@@ -21,19 +21,36 @@ public class CitizenAuthController : ControllerBase
 
     private readonly AppDbContext _db;
     private readonly JwtTokenService _tokens;
-    private readonly IEmailService _emailService;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly IPendingRegistrationStore _pendingStore;
 
     public CitizenAuthController(
         AppDbContext db,
         JwtTokenService tokens,
-        IEmailService emailService,
+        IServiceScopeFactory scopeFactory,
         IPendingRegistrationStore pendingStore)
     {
         _db = db;
         _tokens = tokens;
-        _emailService = emailService;
+        _scopeFactory = scopeFactory;
         _pendingStore = pendingStore;
+    }
+
+    private void DispatchVerificationEmail(string email, string fullName, string code)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
+                await emailService.SendVerificationCodeAsync(email, fullName, code);
+            }
+            catch
+            {
+                // Logged internally by EmailService
+            }
+        });
     }
 
     [HttpPost("register")]
@@ -88,7 +105,7 @@ public class CitizenAuthController : ControllerBase
 
         _pendingStore.Save(pending);
 
-        await _emailService.SendVerificationCodeAsync(pending.Email, pending.FullName, code);
+        DispatchVerificationEmail(pending.Email, pending.FullName, code);
 
         return Ok(new
         {
@@ -122,7 +139,7 @@ public class CitizenAuthController : ControllerBase
         };
         _pendingStore.Save(updated);
 
-        await _emailService.SendVerificationCodeAsync(updated.Email, updated.FullName, code);
+        DispatchVerificationEmail(updated.Email, updated.FullName, code);
 
         return Ok(new { message = "Código de verificación reenviado con éxito a tu correo.", email = updated.Email });
     }

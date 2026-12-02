@@ -14,6 +14,8 @@ public class Report
     public Point Location { get; set; } = null!;
     public string? Address { get; set; }
     public string? PhotoUrl { get; set; }
+    public byte[]? PhotoData { get; set; }
+    public string? PhotoContentType { get; set; }
     public ReportStatus Status { get; set; } = ReportStatus.Nuevo;
     public UrgencyLevel Urgency { get; set; } = UrgencyLevel.Media;
     public Jurisdiction Jurisdiction { get; set; }

@@ -63,6 +63,22 @@ public class CitizenReportsController : ControllerBase
             .OrderByDescending(r => r.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
+            .Select(r => new
+            {
+                r.Id,
+                r.Description,
+                r.Latitude,
+                r.Longitude,
+                r.Address,
+                r.PhotoUrl,
+                r.Status,
+                r.Urgency,
+                r.Jurisdiction,
+                r.CreatedAt,
+                r.UpdatedAt,
+                r.AssignedCrew,
+                r.DamageType
+            })
             .ToListAsync();
 
         var items = rawItems.Select(r =>
@@ -120,8 +136,32 @@ public class CitizenReportsController : ControllerBase
     {
         var report = await _db.Reports
             .AsNoTracking()
-            .Include(r => r.Notes)
-            .FirstOrDefaultAsync(r => r.Id == id && r.ReportedByCitizenId == CurrentCitizenId);
+            .Where(r => r.Id == id && r.ReportedByCitizenId == CurrentCitizenId)
+            .Select(r => new Report
+            {
+                Id = r.Id,
+                Description = r.Description,
+                DamageType = r.DamageType,
+                References = r.References,
+                AssignedCrew = r.AssignedCrew,
+                Latitude = r.Latitude,
+                Longitude = r.Longitude,
+                Address = r.Address,
+                PhotoUrl = r.PhotoUrl,
+                Status = r.Status,
+                Urgency = r.Urgency,
+                Jurisdiction = r.Jurisdiction,
+                CreatedAt = r.CreatedAt,
+                UpdatedAt = r.UpdatedAt,
+                Notes = r.Notes.Select(n => new ReportNote
+                {
+                    Id = n.Id,
+                    Text = n.Text,
+                    StatusAtTime = n.StatusAtTime,
+                    CreatedAt = n.CreatedAt
+                }).ToList()
+            })
+            .FirstOrDefaultAsync();
 
         if (report is null)
         {
@@ -179,12 +219,21 @@ public class CitizenReportsController : ControllerBase
         }
 
         string? photoUrl = null;
+        byte[]? photoData = null;
+        string? photoContentType = null;
         if (request.Photo is not null)
         {
             try
             {
                 var relativePath = await _storage.SaveReportPhotoAsync(request.Photo, cancellationToken);
                 photoUrl = relativePath;
+
+                await using var ms = new MemoryStream();
+                await request.Photo.CopyToAsync(ms, cancellationToken);
+                photoData = ms.ToArray();
+                photoContentType = string.IsNullOrWhiteSpace(request.Photo.ContentType)
+                    ? "image/jpeg"
+                    : request.Photo.ContentType;
             }
             catch (InvalidOperationException error)
             {
@@ -259,6 +308,8 @@ public class CitizenReportsController : ControllerBase
             Location = factory.CreatePoint(new Coordinate(longitude, latitude)),
             Address = normalizedAddress,
             PhotoUrl = photoUrl,
+            PhotoData = photoData,
+            PhotoContentType = photoContentType,
             Status = ReportStatus.Nuevo,
             Urgency = computedUrgency,
             Jurisdiction = jurisdiction,
@@ -268,12 +319,7 @@ public class CitizenReportsController : ControllerBase
         _db.Reports.Add(report);
         await _db.SaveChangesAsync(cancellationToken);
 
-        var savedReport = await _db.Reports
-            .AsNoTracking()
-            .Include(r => r.Notes)
-            .FirstAsync(r => r.Id == report.Id, cancellationToken);
-
-        return CreatedAtAction(nameof(GetReport), new { id = report.Id }, MapDetail(savedReport));
+        return CreatedAtAction(nameof(GetReport), new { id = report.Id }, MapDetail(report));
     }
 
     private static CitizenReportDetailDto MapDetail(Report report)
