@@ -60,13 +60,25 @@ public class EmailService : IEmailService
             }
         }
 
-        // 2. Fallback: Configuración SMTP directa (si se configuró)
+        // 2. Envío por API HTTPS de Brevo (recomendado en Render Free donde el puerto SMTP 587 está bloqueado)
+        var brevoApiKey = _config["Email:BrevoApiKey"] ?? Environment.GetEnvironmentVariable("BREVO_API_KEY");
+        var fromEmail = _config["Email:FromAddress"] ?? Environment.GetEnvironmentVariable("FROM_EMAIL") ?? "no-reply@sma.gob.mx";
+        var fromName = _config["Email:FromName"] ?? "Baches SMA - Gobierno Municipal";
+
+        if (!string.IsNullOrWhiteSpace(brevoApiKey))
+        {
+            var sentViaBrevo = await TrySendViaBrevoAsync(brevoApiKey, fromEmail, fromName, toEmail, fullName, code, cancellationToken);
+            if (sentViaBrevo)
+            {
+                return;
+            }
+        }
+
+        // 3. Fallback: Configuración SMTP directa (si se configuró)
         var smtpHost = _config["Email:SmtpHost"] ?? Environment.GetEnvironmentVariable("SMTP_HOST");
         var smtpPortStr = _config["Email:SmtpPort"] ?? Environment.GetEnvironmentVariable("SMTP_PORT") ?? "587";
         var smtpUser = _config["Email:SmtpUser"] ?? Environment.GetEnvironmentVariable("SMTP_USER");
         var smtpPass = _config["Email:SmtpPass"] ?? Environment.GetEnvironmentVariable("SMTP_PASS");
-        var fromEmail = _config["Email:FromAddress"] ?? Environment.GetEnvironmentVariable("FROM_EMAIL") ?? "no-reply@sma.gob.mx";
-        var fromName = _config["Email:FromName"] ?? "Baches SMA - Gobierno Municipal";
         var enableSsl = !bool.TryParse(_config["Email:EnableSsl"], out var ssl) || ssl;
 
         if (string.IsNullOrWhiteSpace(smtpHost))
@@ -158,6 +170,55 @@ public class EmailService : IEmailService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error al invocar el webhook de n8n en {Url} para {ToEmail}", url, toEmail);
+            return false;
+        }
+    }
+
+    private async Task<bool> TrySendViaBrevoAsync(
+        string apiKey,
+        string fromEmail,
+        string fromName,
+        string toEmail,
+        string fullName,
+        string code,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(15);
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.brevo.com/v3/smtp/email");
+            request.Headers.TryAddWithoutValidation("api-key", apiKey.Trim());
+            request.Headers.TryAddWithoutValidation("accept", "application/json");
+
+            request.Content = JsonContent.Create(new
+            {
+                sender = new { name = fromName, email = fromEmail },
+                to = new[] { new { email = toEmail, name = fullName } },
+                subject = $"Código de Verificación: {code} - Baches SMA",
+                htmlContent = BuildHtmlTemplate(fullName, code)
+            });
+
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (response.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("Correo enviado exitosamente a {ToEmail} por API de Brevo.", toEmail);
+                return true;
+            }
+
+            _logger.LogWarning(
+                "La API de Brevo respondió con código HTTP {StatusCode} para {ToEmail}: {Body}",
+                (int)response.StatusCode,
+                toEmail,
+                responseBody);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error al enviar el correo por API de Brevo para {ToEmail}", toEmail);
             return false;
         }
     }
