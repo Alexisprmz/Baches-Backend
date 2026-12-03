@@ -246,7 +246,7 @@ public class EmailService : IEmailService
         try
         {
             var client = _httpClientFactory.CreateClient();
-            client.Timeout = TimeSpan.FromSeconds(25);
+            client.Timeout = TimeSpan.FromSeconds(45);
 
             using var request = new HttpRequestMessage(HttpMethod.Post, url.Trim());
             request.Content = JsonContent.Create(new
