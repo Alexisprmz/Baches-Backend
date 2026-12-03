@@ -60,7 +60,19 @@ public class EmailService : IEmailService
             }
         }
 
-        // 2. Envío por API HTTPS de Brevo (recomendado en Render Free donde el puerto SMTP 587 está bloqueado)
+        // 2. Envío por Google Apps Script (HTTPS 443 usando tu propio Gmail)
+        var appsScriptUrl = _config["Email:AppsScriptUrl"] ?? Environment.GetEnvironmentVariable("APPS_SCRIPT_URL");
+        var appsScriptSecret = _config["Email:AppsScriptSecret"] ?? Environment.GetEnvironmentVariable("APPS_SCRIPT_SECRET") ?? "";
+        if (!string.IsNullOrWhiteSpace(appsScriptUrl))
+        {
+            var sentViaAppsScript = await TrySendViaAppsScriptAsync(appsScriptUrl, appsScriptSecret, toEmail, fullName, code, cancellationToken);
+            if (sentViaAppsScript)
+            {
+                return;
+            }
+        }
+
+        // 3. Envío por API HTTPS de Brevo (recomendado en Render Free donde el puerto SMTP 587 está bloqueado)
         var brevoApiKey = _config["Email:BrevoApiKey"] ?? Environment.GetEnvironmentVariable("BREVO_API_KEY");
         var fromEmail = _config["Email:FromAddress"] ?? Environment.GetEnvironmentVariable("FROM_EMAIL") ?? "no-reply@sma.gob.mx";
         var fromName = _config["Email:FromName"] ?? "Baches SMA - Gobierno Municipal";
@@ -219,6 +231,53 @@ public class EmailService : IEmailService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error al enviar el correo por API de Brevo para {ToEmail}", toEmail);
+            return false;
+        }
+    }
+
+    private async Task<bool> TrySendViaAppsScriptAsync(
+        string url,
+        string secret,
+        string toEmail,
+        string fullName,
+        string code,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(25);
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, url.Trim());
+            request.Content = JsonContent.Create(new
+            {
+                secret,
+                email = toEmail,
+                fullName,
+                code,
+                subject = $"Código de Verificación: {code} - Baches SMA",
+                htmlContent = BuildHtmlTemplate(fullName, code)
+            });
+
+            using var response = await client.SendAsync(request, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (response.IsSuccessStatusCode && !responseBody.Contains("\"ok\":false", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogInformation("Correo enviado exitosamente a {ToEmail} por Google Apps Script. Respuesta: {Response}", toEmail, responseBody);
+                return true;
+            }
+
+            _logger.LogWarning(
+                "Google Apps Script respondió HTTP {StatusCode} para {ToEmail}: {Body}",
+                (int)response.StatusCode,
+                toEmail,
+                responseBody);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error al invocar Google Apps Script para {ToEmail}", toEmail);
             return false;
         }
     }
