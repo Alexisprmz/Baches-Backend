@@ -81,54 +81,103 @@ public class CitizenReportsController : ControllerBase
             })
             .ToListAsync();
 
-        var items = rawItems.Select(r =>
-        {
-            var effectiveStatus = (r.Status == ReportStatus.EnRevision && !string.IsNullOrWhiteSpace(r.AssignedCrew))
-                ? ReportStatus.EnReparacion
-                : r.Status;
+        var items = rawItems.Select(r => MapListItemDto(
+            r.Id, r.Description, r.Latitude, r.Longitude, r.Address, r.PhotoUrl,
+            r.Status, r.Urgency, r.Jurisdiction, r.CreatedAt, r.UpdatedAt, r.AssignedCrew, r.DamageType)).ToList();
 
-            var folio = $"#REP-SMA-{r.Id.ToString("N")[..4].ToUpperInvariant()}";
-            var step = effectiveStatus switch
+        return Ok(new PagedResult<CitizenReportListItemDto>(items, total, page, pageSize));
+    }
+
+    [HttpGet("map")]
+    public async Task<ActionResult<List<CitizenReportListItemDto>>> GetMapReports()
+    {
+        var rawItems = await _db.Reports
+            .AsNoTracking()
+            .OrderByDescending(r => r.CreatedAt)
+            .Take(200)
+            .Select(r => new
             {
-                ReportStatus.Nuevo => 1,
-                ReportStatus.EnRevision => 2,
-                ReportStatus.EnReparacion => 3,
-                ReportStatus.Reparado => 4,
-                _ => 1
-            };
-            var crew = !string.IsNullOrWhiteSpace(r.AssignedCrew)
-                ? r.AssignedCrew
-                : effectiveStatus switch
-                {
-                    ReportStatus.EnReparacion => "Cuadrilla ZN-04 (Pavimento)",
-                    ReportStatus.Reparado => "Cuadrilla ZC-01 (Bacheo)",
-                    _ => null
-                };
-            var estTime = effectiveStatus == ReportStatus.EnReparacion ? "Hoy, 16:30 hrs" : null;
-            var rating = effectiveStatus == ReportStatus.Reparado ? 4.9 : (double?)null;
-            var damageType = !string.IsNullOrWhiteSpace(r.DamageType) ? r.DamageType : "Bache Profundo";
-
-            return new CitizenReportListItemDto(
                 r.Id,
                 r.Description,
                 r.Latitude,
                 r.Longitude,
                 r.Address,
                 r.PhotoUrl,
-                effectiveStatus.ToString(),
-                r.Urgency.ToString(),
-                r.Jurisdiction.ToString(),
+                r.Status,
+                r.Urgency,
+                r.Jurisdiction,
                 r.CreatedAt,
                 r.UpdatedAt,
-                folio,
-                damageType,
-                crew,
-                step,
-                estTime,
-                rating);
-        }).ToList();
+                r.AssignedCrew,
+                r.DamageType
+            })
+            .ToListAsync();
 
-        return Ok(new PagedResult<CitizenReportListItemDto>(items, total, page, pageSize));
+        var items = rawItems.Select(r => MapListItemDto(
+            r.Id, r.Description, r.Latitude, r.Longitude, r.Address, r.PhotoUrl,
+            r.Status, r.Urgency, r.Jurisdiction, r.CreatedAt, r.UpdatedAt, r.AssignedCrew, r.DamageType)).ToList();
+
+        return Ok(items);
+    }
+
+    private static CitizenReportListItemDto MapListItemDto(
+        Guid id,
+        string description,
+        double latitude,
+        double longitude,
+        string? address,
+        string? photoUrl,
+        ReportStatus status,
+        UrgencyLevel urgency,
+        Jurisdiction jurisdiction,
+        DateTime createdAt,
+        DateTime updatedAt,
+        string? assignedCrew,
+        string? damageTypeValue)
+    {
+        var effectiveStatus = (status == ReportStatus.EnRevision && !string.IsNullOrWhiteSpace(assignedCrew))
+            ? ReportStatus.EnReparacion
+            : status;
+
+        var folio = $"#REP-SMA-{id.ToString("N")[..4].ToUpperInvariant()}";
+        var step = effectiveStatus switch
+        {
+            ReportStatus.Nuevo => 1,
+            ReportStatus.EnRevision => 2,
+            ReportStatus.EnReparacion => 3,
+            ReportStatus.Reparado => 4,
+            _ => 1
+        };
+        var crew = !string.IsNullOrWhiteSpace(assignedCrew)
+            ? assignedCrew
+            : effectiveStatus switch
+            {
+                ReportStatus.EnReparacion => "Cuadrilla ZN-04 (Pavimento)",
+                ReportStatus.Reparado => "Cuadrilla ZC-01 (Bacheo)",
+                _ => null
+            };
+        var estTime = effectiveStatus == ReportStatus.EnReparacion ? "Hoy, 16:30 hrs" : null;
+        var rating = effectiveStatus == ReportStatus.Reparado ? 4.9 : (double?)null;
+        var damageType = !string.IsNullOrWhiteSpace(damageTypeValue) ? damageTypeValue : "Bache Profundo";
+
+        return new CitizenReportListItemDto(
+            id,
+            description,
+            latitude,
+            longitude,
+            address,
+            photoUrl,
+            effectiveStatus.ToString(),
+            urgency.ToString(),
+            jurisdiction.ToString(),
+            createdAt,
+            updatedAt,
+            folio,
+            damageType,
+            crew,
+            step,
+            estTime,
+            rating);
     }
 
     [HttpGet("{id:guid}")]
@@ -136,7 +185,7 @@ public class CitizenReportsController : ControllerBase
     {
         var report = await _db.Reports
             .AsNoTracking()
-            .Where(r => r.Id == id && r.ReportedByCitizenId == CurrentCitizenId)
+            .Where(r => r.Id == id)
             .Select(r => new Report
             {
                 Id = r.Id,
