@@ -339,22 +339,32 @@ public class ReportsController : ControllerBase
                 string? houseNumber = null;
                 string? neighbourhood = null;
                 string? city = null;
+                string? state = null;
 
                 if (root.TryGetProperty("address", out var addr))
                 {
-                    if (addr.TryGetProperty("road", out var r)) road = r.GetString();
+                    if (addr.TryGetProperty("road", out var r) || addr.TryGetProperty("pedestrian", out r) || addr.TryGetProperty("residential", out r)) road = r.GetString();
                     if (addr.TryGetProperty("house_number", out var hn)) houseNumber = hn.GetString();
                     if (addr.TryGetProperty("neighbourhood", out var n) || addr.TryGetProperty("suburb", out n) || addr.TryGetProperty("quarter", out n)) neighbourhood = n.GetString();
-                    if (addr.TryGetProperty("city", out var c) || addr.TryGetProperty("town", out c) || addr.TryGetProperty("village", out c)) city = c.GetString();
+                    if (addr.TryGetProperty("city", out var c) || addr.TryGetProperty("town", out c) || addr.TryGetProperty("village", out c) || addr.TryGetProperty("municipality", out c)) city = c.GetString();
+                    if (addr.TryGetProperty("state", out var st)) state = st.GetString();
                 }
 
                 var displayName = root.TryGetProperty("display_name", out var dn) ? dn.GetString() : null;
 
-                var formatted = !string.IsNullOrEmpty(road)
-                    ? $"{(string.IsNullOrEmpty(houseNumber) ? road : $"{road} #{houseNumber}")}, {neighbourhood ?? "San Miguel de Allende"}, {city ?? "San Miguel de Allende"}, Gto."
+                var streetPart = !string.IsNullOrEmpty(road)
+                    ? (string.IsNullOrEmpty(houseNumber) ? road : $"{road} #{houseNumber}")
+                    : null;
+                var parts = new[] { streetPart, neighbourhood, city, state }
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct()
+                    .ToList();
+
+                var formatted = parts.Count > 0
+                    ? string.Join(", ", parts)
                     : displayName ?? $"{lat:F6}, {lng:F6}";
 
-                return Ok(new GeocodeResultDto(formatted, road, houseNumber, neighbourhood, city ?? "San Miguel de Allende", lat, lng));
+                return Ok(new GeocodeResultDto(formatted, road, houseNumber, neighbourhood, city ?? state, lat, lng));
             }
         }
         catch
@@ -363,11 +373,11 @@ public class ReportsController : ControllerBase
         }
 
         return Ok(new GeocodeResultDto(
-            $"Ubicación ({lat:F5}, {lng:F5}), San Miguel de Allende, Gto.",
+            $"Ubicación ({lat:F5}, {lng:F5})",
             null,
             null,
             null,
-            "San Miguel de Allende",
+            null,
             lat,
             lng));
     }
